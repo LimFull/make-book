@@ -1,7 +1,7 @@
 // make-book: 영역 선택 → 클릭할 때마다 그 영역 캡처 → PDF로 묶기
 // 빌드: swiftc -O make_book.swift -o make-book
 // 실행: ./make-book          직접 클릭할 때마다 캡처, [PDF 만들기] 버튼으로 마무리
-//       ./make-book 500      클릭 위치를 지정하면 최대 500번 자동 클릭·캡처 후 PDF 만들고 종료
+//       ./make-book 500      클릭 위치(또는 누를 키)를 지정하면 최대 500번 자동 클릭·캡처 후 PDF 만들고 종료
 //                            (같은 화면이 두 번 연속 찍히면 = 마지막 페이지, 거기서 멈춤)
 //       ./make-book 500 1.0  클릭 후 캡처까지 대기 초 (기본 0.5). 끝나기 전에 멈추면 늘리기
 import AppKit
@@ -16,7 +16,7 @@ if args.count > 2 || clicks < 0 || delay < 0 {
     exit(1)
 }
 if clicks > 0 && !AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) {
-    print("자동 클릭에는 손쉬운 사용 권한이 필요합니다: 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 터미널을 허용한 뒤 다시 실행하세요.")
+    print("자동 클릭·키 입력에는 손쉬운 사용 권한이 필요합니다: 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 터미널을 허용한 뒤 다시 실행하세요.")
     exit(1)
 }
 
@@ -27,7 +27,8 @@ let pdfURL = cwd.appendingPathComponent("book-\(stamp).pdf")
 let screen = NSScreen.screens[0] // ponytail: 주 모니터만 지원. 보조 모니터가 필요하면 화면마다 오버레이를 띄우면 됨
 let queue = DispatchQueue(label: "capture") // 직렬: 순서대로 찍고, PDF는 마지막 캡처가 끝난 뒤 만듦
 var region = "" // screencapture -R 값 "x,y,w,h" (주 모니터 좌상단 원점)
-var clickPoint = CGPoint.zero // 자동 클릭 위치 (주 모니터 좌상단 원점)
+var clickPoint = CGPoint.zero // 자동 클릭 위치 (주 모니터 좌상단 원점). 키 모드에선 캡처 영역 가운데 = 앞으로 가져올 앱 찾는 데만 씀
+var key: (code: CGKeyCode, flags: CGEventFlags, name: String)? // 있으면 클릭 대신 이 키를 누름
 var count = 0
 var finishing = false
 let label = NSTextField(labelWithString: "캡처 0장")
@@ -78,6 +79,15 @@ func click(_ p: CGPoint) {
     }
 }
 
+func press(_ k: (code: CGKeyCode, flags: CGEventFlags, name: String)) {
+    for down in [true, false] {
+        let e = CGEvent(keyboardEventSource: nil, virtualKey: k.code, keyDown: down)
+        e?.flags = k.flags // ⌘·⇧ 같은 조합키, 화살표의 fn 플래그까지 그대로
+        e?.post(tap: .cghidEventTap)
+        usleep(50_000)
+    }
+}
+
 // 비활성 창은 첫 클릭을 창 활성화에만 쓰는 앱이 많아서, 클릭 위치의 앱을 미리 앞으로 가져옴
 func activateApp(at p: CGPoint) {
     var el: AXUIElement?, pid: pid_t = 0
@@ -113,7 +123,7 @@ func autoStep(_ left: Int) {
             guard !finishing else { return }
             if same { count -= 1; print("같은 화면이 두 번 찍혀 마지막 페이지로 보고 멈춥니다."); finish(); return }
             guard left > 0 else { finish(); return }
-            click(clickPoint)
+            if let key { press(key) } else { click(clickPoint) }
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { autoStep(left - 1) }
         }
     }
@@ -145,7 +155,8 @@ func startCapturing() {
     panel.orderFrontRegardless()
 
     if clicks > 0 {
-        print("영역 \(region), 클릭 위치 \(Int(clickPoint.x)),\(Int(clickPoint.y)) → 화면이 더 안 바뀔 때까지(최대 \(clicks)번) 클릭·캡처한 뒤 PDF로 묶고 종료합니다.")
+        let how = key.map { "\($0.name) 키" } ?? "클릭 위치 \(Int(clickPoint.x)),\(Int(clickPoint.y))"
+        print("영역 \(region), \(how) → 화면이 더 안 바뀔 때까지(최대 \(clicks)번) 넘기며 캡처한 뒤 PDF로 묶고 종료합니다.")
         // 선택 오버레이가 화면에서 실제로 사라진 뒤에 찾아야 함. 바로 찾으면 make-book 자신이 잡혀서
         // 책 앱이 비활성인 채로 남고, 첫 클릭이 창 활성화에만 쓰여 1·2번 장이 같아짐
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
@@ -163,6 +174,15 @@ func startCapturing() {
 final class SelectView: NSView {
     var start = NSPoint.zero, sel = NSRect.zero, picking = false
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with e: NSEvent) {
+        guard picking else { return }
+        let names: [UInt16: String] = [123: "←", 124: "→", 125: "↓", 126: "↑", 49: "스페이스", 36: "리턴", 116: "PageUp", 121: "PageDown"]
+        let flags = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        key = (e.keyCode, CGEventFlags(rawValue: UInt64(flags.rawValue)), names[e.keyCode] ?? e.charactersIgnoringModifiers ?? "\(e.keyCode)")
+        window?.orderOut(nil)
+        startCapturing()
+    }
     override func mouseDown(with e: NSEvent) { if !picking { start = e.locationInWindow } }
     override func mouseDragged(with e: NSEvent) {
         guard !picking else { return }
@@ -177,6 +197,7 @@ final class SelectView: NSView {
         } else {
             guard sel.width > 5, sel.height > 5 else { return }
             region = "\(Int(sel.minX)),\(Int(bounds.height - sel.maxY)),\(Int(sel.width)),\(Int(sel.height))"
+            clickPoint = CGPoint(x: sel.midX, y: bounds.height - sel.midY)
             if clicks > 0 { picking = true; needsDisplay = true; return }
         }
         window?.orderOut(nil)
@@ -186,18 +207,21 @@ final class SelectView: NSView {
         NSColor.black.withAlphaComponent(0.35).setFill(); bounds.fill()
         NSColor.clear.setFill(); sel.fill(using: .copy)
         NSColor.systemRed.setStroke(); NSBezierPath(rect: sel).stroke()
-        let msg = picking ? "자동으로 클릭할 위치(예: 다음 페이지 버튼)를 클릭하세요" : "캡처할 영역을 드래그하세요"
+        let msg = picking ? "다음 페이지 버튼을 클릭하거나, 넘길 때 누를 키(예: →)를 누르세요" : "캡처할 영역을 드래그하세요"
         (msg as NSString).draw(at: NSPoint(x: 40, y: bounds.height - 90),
                                withAttributes: [.font: NSFont.boldSystemFont(ofSize: 22), .foregroundColor: NSColor.white])
     }
 }
 
 NSApplication.shared.setActivationPolicy(.accessory)
-let overlay = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+final class KeyPanel: NSPanel { override var canBecomeKey: Bool { true } } // 테두리 없는 창도 키 입력을 받게
+let overlay = KeyPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
 overlay.level = .screenSaver
 overlay.isOpaque = false
 overlay.backgroundColor = .clear
 overlay.contentView = SelectView()
+overlay.makeFirstResponder(overlay.contentView)
 overlay.orderFrontRegardless()
+overlay.makeKey()
 print("캡처할 영역을 드래그하세요. (취소: 이 터미널에서 Ctrl+C)")
 NSApplication.shared.run()
