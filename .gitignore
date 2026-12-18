@@ -1,0 +1,7 @@
+.DS_Store
+# 빌드 결과물: swiftc -O make_book.swift -o make-book
+/make-book
+# 생성물: 캡처 이미지와 PDF
+book-*/
+*.pdf
+*.png
