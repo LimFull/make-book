@@ -294,6 +294,7 @@ let selectView = SelectView()
 overlay.level = .screenSaver
 overlay.isOpaque = false
 overlay.backgroundColor = .clear
+overlay.ignoresMouseEvents = false // 명시해야 영역 구멍(완전 투명)의 클릭도 받음. 안 하면 아래 앱으로 새어 나감
 overlay.contentView = selectView
 overlay.makeFirstResponder(selectView)
 
