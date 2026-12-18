@@ -170,7 +170,9 @@ final class Actions: NSObject {
 let actions = Actions()
 
 // 조작 패널. nonactivating: 버튼을 눌러도 포커스가 보던 앱에 남고, 이 패널 클릭은 캡처되지 않음
-let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 280, height: 96),
+// 키 창도 못 되게 막음: 막지 않으면 [확인]을 누를 때 키보드 포커스를 가져가서 자동으로 누르는 키가 책 앱 대신 여기로 옴
+final class NoKeyPanel: NSPanel { override var canBecomeKey: Bool { false } }
+let panel = NoKeyPanel(contentRect: NSRect(x: 0, y: 0, width: 280, height: 96),
                     styleMask: [.titled, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
 let label = NSTextField(wrappingLabelWithString: "")
 let redoButton = NSButton(title: "영역 다시 지정", target: actions, action: #selector(Actions.redo))
@@ -180,7 +182,6 @@ panel.level = .floating
 label.frame = NSRect(x: 16, y: 50, width: 248, height: 36)
 redoButton.frame = NSRect(x: 16, y: 12, width: 120, height: 32)
 mainButton.frame = NSRect(x: 144, y: 12, width: 120, height: 32)
-mainButton.keyEquivalent = "\r"
 for v in [label, redoButton, mainButton] { panel.contentView!.addSubview(v) }
 panel.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.maxX - 300, y: screen.visibleFrame.maxY - 20))
 
@@ -216,7 +217,6 @@ func showRunning() {
     redoButton.removeFromSuperview()
     mainButton.title = clicks > 0 ? "중단하고 PDF 만들기" : "PDF 만들기"
     mainButton.action = #selector(Actions.makePDF)
-    mainButton.keyEquivalent = ""
     mainButton.frame = NSRect(x: 16, y: 12, width: 248, height: 32)
     label.stringValue = "캡처 0장"
     border.orderFrontRegardless()
