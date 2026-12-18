@@ -86,11 +86,19 @@ func activateApp(at p: CGPoint) {
     AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
 }
 
-// ponytail: 픽셀 완전 일치만 봄. 시계·깜빡이는 커서가 영역에 있으면 최대 횟수까지 감
 func pixels(_ url: URL) -> Data? {
     guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
           let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
     return img.dataProvider?.data as Data?
+}
+
+// 다른 바이트가 0.1% 미만이면 같은 화면. 뷰어가 페이지마다 그리는 시각 워터마크 같은 자잘한 변화는 무시
+// 실측: 워터마크만 바뀜 59픽셀, 실제 페이지 넘김은 최소 86,685픽셀 (154만 픽셀 중)
+// ponytail: 쪽 번호만 다른 빈 페이지 두 장이 연달아 있으면 거기서 멈춤. 문제 되면 기준을 낮추기
+func sameScreen(_ a: URL, _ b: URL) -> Bool {
+    guard let x = pixels(a), let y = pixels(b), x.count == y.count else { return false }
+    let diff = zip(x, y).reduce(0) { $0 + ($1.0 != $1.1 ? 1 : 0) }
+    return diff * 1000 < x.count
 }
 
 // 자동 모드: 시작 화면 캡처 → (클릭 → 대기 → 캡처) × 최대 clicks → PDF
@@ -99,8 +107,7 @@ func autoStep(_ left: Int) {
     capture()
     let n = count
     queue.async { // 캡처가 끝난 뒤 비교
-        let shot = pixels(file(n))
-        let same = n > 1 && shot != nil && shot == pixels(file(n - 1))
+        let same = n > 1 && sameScreen(file(n), file(n - 1))
         if same { try? FileManager.default.removeItem(at: file(n)) }
         DispatchQueue.main.async { // 그다음 클릭
             guard !finishing else { return }
