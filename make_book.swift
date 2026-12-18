@@ -1,16 +1,18 @@
 // make-book: 영역 선택 → 클릭할 때마다 그 영역 캡처 → PDF로 묶기
 // 빌드: swiftc -O make_book.swift -o make-book
 // 실행: ./make-book          직접 클릭할 때마다 캡처, [PDF 만들기] 버튼으로 마무리
-//       ./make-book 30       클릭 위치를 지정하면 30번 자동 클릭·캡처 후 PDF 만들고 종료
-//       ./make-book 30 1.0   클릭 후 캡처까지 대기 초 (기본 0.5)
+//       ./make-book 500      클릭 위치를 지정하면 최대 500번 자동 클릭·캡처 후 PDF 만들고 종료
+//                            (같은 화면이 두 번 연속 찍히면 = 마지막 페이지, 거기서 멈춤)
+//       ./make-book 500 1.0  클릭 후 캡처까지 대기 초 (기본 0.5). 끝나기 전에 멈추면 늘리기
 import AppKit
+import ImageIO
 import PDFKit
 
 let args = Array(CommandLine.arguments.dropFirst())
 let clicks = Int(args.first ?? "0") ?? -1 // 0 = 직접 클릭 모드
 let delay = Double(args.count > 1 ? args[1] : "0.5") ?? -1 // 화면 전환이 느린 앱이면 늘리기
 if args.count > 2 || clicks < 0 || delay < 0 {
-    print("사용법: ./make-book [자동 클릭 횟수, 0=직접 클릭] [클릭 후 대기 초, 기본 0.5]")
+    print("사용법: ./make-book [최대 자동 클릭 횟수, 0=직접 클릭] [클릭 후 대기 초, 기본 0.5]")
     exit(1)
 }
 if clicks > 0 && !AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) {
@@ -36,7 +38,7 @@ func file(_ i: Int) -> URL { dir.appendingPathComponent(String(format: "%04d.png
 func capture() {
     guard !finishing else { return }
     count += 1
-    label.stringValue = clicks > 0 ? "캡처 \(count) / \(clicks + 1)장" : "캡처 \(count)장"
+    label.stringValue = clicks > 0 ? "캡처 \(count)장 (최대 \(clicks + 1))" : "캡처 \(count)장"
     let (url, r) = (file(count), region)
     queue.async {
         let p = Process()
@@ -84,15 +86,30 @@ func activateApp(at p: CGPoint) {
     AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
 }
 
-// 자동 모드: 시작 화면 캡처 → (클릭 → 대기 → 캡처) × clicks → PDF
+// ponytail: 픽셀 완전 일치만 봄. 시계·깜빡이는 커서가 영역에 있으면 최대 횟수까지 감
+func pixels(_ url: URL) -> Data? {
+    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+    return img.dataProvider?.data as Data?
+}
+
+// 자동 모드: 시작 화면 캡처 → (클릭 → 대기 → 캡처) × 최대 clicks → PDF
+// 방금 찍은 게 직전 것과 같으면 클릭해도 안 넘어간 것(마지막 페이지): 그 장은 버리고 끝냄
 func autoStep(_ left: Int) {
     capture()
-    queue.async { DispatchQueue.main.async { // 캡처가 끝난 뒤 다음 클릭
-        guard !finishing else { return }
-        guard left > 0 else { finish(); return }
-        click(clickPoint)
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { autoStep(left - 1) }
-    } }
+    let n = count
+    queue.async { // 캡처가 끝난 뒤 비교
+        let shot = pixels(file(n))
+        let same = n > 1 && shot != nil && shot == pixels(file(n - 1))
+        if same { try? FileManager.default.removeItem(at: file(n)) }
+        DispatchQueue.main.async { // 그다음 클릭
+            guard !finishing else { return }
+            if same { count -= 1; print("같은 화면이 두 번 찍혀 마지막 페이지로 보고 멈춥니다."); finish(); return }
+            guard left > 0 else { finish(); return }
+            click(clickPoint)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { autoStep(left - 1) }
+        }
+    }
 }
 
 final class Actions: NSObject {
@@ -121,7 +138,7 @@ func startCapturing() {
     panel.orderFrontRegardless()
 
     if clicks > 0 {
-        print("영역 \(region), 클릭 위치 \(Int(clickPoint.x)),\(Int(clickPoint.y)) → 시작 화면 + \(clicks)번 클릭을 캡처한 뒤 PDF로 묶고 종료합니다.")
+        print("영역 \(region), 클릭 위치 \(Int(clickPoint.x)),\(Int(clickPoint.y)) → 화면이 더 안 바뀔 때까지(최대 \(clicks)번) 클릭·캡처한 뒤 PDF로 묶고 종료합니다.")
         activateApp(at: clickPoint)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { autoStep(clicks) }
     } else {
