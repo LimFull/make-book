@@ -139,8 +139,12 @@ func startCapturing() {
 
     if clicks > 0 {
         print("영역 \(region), 클릭 위치 \(Int(clickPoint.x)),\(Int(clickPoint.y)) → 화면이 더 안 바뀔 때까지(최대 \(clicks)번) 클릭·캡처한 뒤 PDF로 묶고 종료합니다.")
-        activateApp(at: clickPoint)
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { autoStep(clicks) }
+        // 선택 오버레이가 화면에서 실제로 사라진 뒤에 찾아야 함. 바로 찾으면 make-book 자신이 잡혀서
+        // 책 앱이 비활성인 채로 남고, 첫 클릭이 창 활성화에만 쓰여 1·2번 장이 같아짐
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            activateApp(at: clickPoint)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { autoStep(clicks) }
+        }
     } else {
         print("영역 \(region) → 클릭할 때마다 \(dir.path)/ 에 저장. 끝나면 [PDF 만들기].")
         _ = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in
